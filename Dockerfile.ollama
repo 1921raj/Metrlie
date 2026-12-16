@@ -1,0 +1,10 @@
+# Standalone Ollama image with qwen2.5:1.5b baked in for self-hosted / Docker Hub push
+FROM ollama/ollama:latest
+
+ARG OLLAMA_MODEL=qwen2.5:1.5b
+
+RUN nohup bash -c "ollama serve &" \
+  && sleep 5 \
+  && ollama pull "${OLLAMA_MODEL}"
+
+EXPOSE 11434

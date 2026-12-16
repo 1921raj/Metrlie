@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Build outputs
+dist/
+coverage/
+
+# Env files
+.env
+.env.local
+.env.*.local
+
+# Local dev database fallback & preview emails
+.data/
+
+# Assignment brief PDF (keep local, do not push)
+Web Dev Assignment 2026 Credex.pdf
+
+# Misc
+.DS_Store
