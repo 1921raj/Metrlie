@@ -78,6 +78,20 @@ services:
     volumes:
       - tokencut_data:/app/.data
 
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+    environment:
+      PORT: 80
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:3001}
+
 volumes:
   tokencut_pgdata:
   tokencut_ollama:

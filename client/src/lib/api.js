@@ -1,7 +1,18 @@
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+function resolveApiBase() {
+  const metaValue =
+    typeof document !== "undefined"
+      ? document
+          .querySelector('meta[name="tokencut-api-base"]')
+          ?.getAttribute("content") || ""
+      : "";
+  return (metaValue || import.meta.env.VITE_API_BASE_URL || "").replace(
+    /\/$/,
+    ""
+  );
+}
 
 export function apiUrl(path) {
-  return `${API_BASE}${path}`;
+  return `${resolveApiBase()}${path}`;
 }
 
 export async function parsePlainEnglishIntake(description) {
