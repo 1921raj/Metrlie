@@ -234,10 +234,10 @@ export function createPersistentSpendStore() {
         await ensurePgSchema(pool);
         const res = await pool.query(
           `INSERT INTO daily_llm_usage (usage_date, spend_usd, call_count, updated_at)
-           VALUES ($1, GREATEST(0, $2), 1, NOW())
+           VALUES ($1, GREATEST(0::numeric, $2::numeric), 1, NOW())
            ON CONFLICT (usage_date)
            DO UPDATE SET
-             spend_usd = GREATEST(0, daily_llm_usage.spend_usd + $2),
+             spend_usd = GREATEST(0::numeric, daily_llm_usage.spend_usd + $2::numeric),
              call_count = daily_llm_usage.call_count + 1,
              updated_at = NOW()
            RETURNING spend_usd`,
