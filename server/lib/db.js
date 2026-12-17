@@ -4,6 +4,12 @@ import path from "path";
 import { Pool } from "pg";
 
 const DEFAULT_LOCAL_DB_PATH = path.resolve(process.cwd(), ".data", "db.json");
+export const DEFAULT_DATA_RETENTION_DAYS = 16;
+
+export function getRetentionDays() {
+  const raw = Number(process.env.DATA_RETENTION_DAYS);
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : DEFAULT_DATA_RETENTION_DAYS;
+}
 
 function getLocalDbPath() {
   return process.env.TOKENCUT_LOCAL_DB_PATH?.trim() || DEFAULT_LOCAL_DB_PATH;
@@ -258,5 +264,160 @@ export function createPersistentSpendStore() {
         return nextSpend;
       });
     },
+  };
+}
+
+/**
+ * Deletes all stored reports, leads, daily LLM spend counters, and local email
+ * preview artifacts older than `retentionDays` (defaults to 16 days).
+ */
+export async function purgeExpiredContent(
+  retentionDays = getRetentionDays(),
+  now = new Date()
+) {
+  const days =
+    Number.isFinite(Number(retentionDays)) && Number(retentionDays) > 0
+      ? Number(retentionDays)
+      : DEFAULT_DATA_RETENTION_DAYS;
+  const cutoffMs = now.getTime() - days * 24 * 60 * 60 * 1000;
+  const cutoffDate = new Date(cutoffMs);
+  const cutoffIso = cutoffDate.toISOString();
+  const cutoffDateKey = cutoffIso.slice(0, 10);
+
+  let deletedReports = 0;
+  let deletedLeads = 0;
+  let deletedDailyUsage = 0;
+  let deletedEmailPreviews = 0;
+
+  const pool = getPgPool();
+  if (pool) {
+    await ensurePgSchema(pool);
+    const leadRes = await pool.query(
+      `DELETE FROM leads WHERE created_at < $1::timestamptz`,
+      [cutoffIso]
+    );
+    const reportRes = await pool.query(
+      `DELETE FROM reports WHERE created_at < $1::timestamptz`,
+      [cutoffIso]
+    );
+    const usageRes = await pool.query(
+      `DELETE FROM daily_llm_usage WHERE updated_at < $1::timestamptz`,
+      [cutoffIso]
+    );
+    deletedLeads = leadRes.rowCount ?? 0;
+    deletedReports = reportRes.rowCount ?? 0;
+    deletedDailyUsage = usageRes.rowCount ?? 0;
+  } else {
+    await withLocalDbLock(async () => {
+      const db = await readLocalDb();
+      const expiredReportIds = new Set();
+
+      for (const [id, report] of Object.entries(db.reports)) {
+        const ts = Date.parse(report?.createdAtIso || "");
+        if (Number.isFinite(ts) && ts < cutoffMs) {
+          expiredReportIds.add(id);
+          delete db.reports[id];
+          deletedReports += 1;
+        }
+      }
+
+      const keptLeads = [];
+      for (const lead of db.leads) {
+        const ts = Date.parse(lead?.createdAtIso || "");
+        const expired =
+          (Number.isFinite(ts) && ts < cutoffMs) ||
+          expiredReportIds.has(lead?.reportId);
+        if (expired) {
+          deletedLeads += 1;
+        } else {
+          keptLeads.push(lead);
+        }
+      }
+      db.leads = keptLeads;
+
+      for (const dateKey of Object.keys(db.dailySpend)) {
+        if (dateKey < cutoffDateKey) {
+          delete db.dailySpend[dateKey];
+          deletedDailyUsage += 1;
+        }
+      }
+
+      if (deletedReports + deletedLeads + deletedDailyUsage > 0) {
+        await writeLocalDb(db);
+      }
+    });
+  }
+
+  const emailsDir = path.resolve(path.dirname(getLocalDbPath()), "emails");
+  try {
+    const entries = await fs.readdir(emailsDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const fullPath = path.join(emailsDir, entry.name);
+      const stat = await fs.stat(fullPath);
+      if (stat.mtimeMs < cutoffMs) {
+        await fs.unlink(fullPath);
+        deletedEmailPreviews += 1;
+      }
+    }
+  } catch {
+    // No local preview emails directory exists.
+  }
+
+  return {
+    retentionDays: days,
+    cutoffIso,
+    deletedReports,
+    deletedLeads,
+    deletedDailyUsage,
+    deletedEmailPreviews,
+  };
+}
+
+/**
+ * Deletes ALL stored content immediately across PostgreSQL or local JSON storage.
+ */
+export async function purgeAllContent() {
+  let deletedReports = 0;
+  let deletedLeads = 0;
+  let deletedDailyUsage = 0;
+  let deletedEmailPreviews = 0;
+
+  const pool = getPgPool();
+  if (pool) {
+    await ensurePgSchema(pool);
+    const leadRes = await pool.query(`DELETE FROM leads`);
+    const reportRes = await pool.query(`DELETE FROM reports`);
+    const usageRes = await pool.query(`DELETE FROM daily_llm_usage`);
+    deletedLeads = leadRes.rowCount ?? 0;
+    deletedReports = reportRes.rowCount ?? 0;
+    deletedDailyUsage = usageRes.rowCount ?? 0;
+  } else {
+    await withLocalDbLock(async () => {
+      const db = await readLocalDb();
+      deletedReports = Object.keys(db.reports).length;
+      deletedLeads = db.leads.length;
+      deletedDailyUsage = Object.keys(db.dailySpend).length;
+      await writeLocalDb({ reports: {}, leads: [], dailySpend: {} });
+    });
+  }
+
+  const emailsDir = path.resolve(path.dirname(getLocalDbPath()), "emails");
+  try {
+    const entries = await fs.readdir(emailsDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      await fs.unlink(path.join(emailsDir, entry.name));
+      deletedEmailPreviews += 1;
+    }
+  } catch {
+    // Ignore missing directory.
+  }
+
+  return {
+    deletedReports,
+    deletedLeads,
+    deletedDailyUsage,
+    deletedEmailPreviews,
   };
 }

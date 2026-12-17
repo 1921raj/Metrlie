@@ -6,7 +6,11 @@ import { createIntakeRouter } from "./routes/intake.js";
 import { createLeadsRouter } from "./routes/leads.js";
 import { createOgRouter } from "./routes/og.js";
 import { createReportsRouter } from "./routes/reports.js";
-import { getPublicReport } from "./lib/db.js";
+import {
+  getPublicReport,
+  getRetentionDays,
+  purgeExpiredContent,
+} from "./lib/db.js";
 import { resolveActiveIntakeProvider } from "./lib/intakeLlm.js";
 import { WORKLOAD_PRESETS } from "../shared/catalog/presets.js";
 
@@ -85,6 +89,7 @@ export async function createApp() {
       aiEnabled: Boolean(activeProvider),
       intakeProvider: activeProvider,
       databaseConfigured: Boolean(process.env.DATABASE_URL?.trim()),
+      dataRetentionDays: getRetentionDays(),
     });
   });
 
@@ -157,12 +162,42 @@ export async function createApp() {
   return app;
 }
 
+const RETENTION_SWEEP_MS = 6 * 60 * 60 * 1000;
+
+export function startRetentionScheduler() {
+  const runSweep = async () => {
+    try {
+      const summary = await purgeExpiredContent();
+      const totalDeleted =
+        summary.deletedReports +
+        summary.deletedLeads +
+        summary.deletedDailyUsage +
+        summary.deletedEmailPreviews;
+      if (totalDeleted > 0) {
+        console.log(
+          `[retention] Purged expired content (> ${summary.retentionDays}d): ${JSON.stringify(summary)}`
+        );
+      }
+    } catch (err) {
+      console.error(
+        `[retention] Purge failed: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  };
+
+  void runSweep();
+  const timer = setInterval(runSweep, RETENTION_SWEEP_MS);
+  timer.unref?.();
+  return timer;
+}
+
 if (process.env.NODE_ENV !== "test") {
   createApp().then((app) => {
     const server = app.listen(PORT, () => {
       console.log(
-        `TokenCut Node.js server listening on http://localhost:${PORT}`
+        `TokenCut Node.js server listening on http://localhost:${PORT} (data retention: ${getRetentionDays()}d)`
       );
+      startRetentionScheduler();
     });
     server.requestTimeout = 135000;
   });
