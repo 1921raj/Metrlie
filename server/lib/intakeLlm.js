@@ -75,7 +75,7 @@ export function mapValidatedToWorkloadLines(validated) {
 }
 
 async function callGeminiIntake(description, apiKey) {
-  const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash-lite";
+  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.1-flash-lite";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const response = await fetch(url, {
@@ -154,6 +154,7 @@ async function callOllamaIntake(description) {
     keep_alive: "10m",
     options: {
       temperature: 0.1,
+      num_ctx: 2048,
       num_predict: 850,
     },
     messages: [
@@ -266,6 +267,8 @@ export async function extractWorkloadWithLlm(description) {
       estimatedCostUsd: result.estimatedCostUsd,
     };
   } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    console.warn(`[intakeLlm] Provider "${provider}" failed: ${errMsg}`);
     const isTimeout =
       err instanceof Error &&
       (err.name === "TimeoutError" || err.name === "AbortError");
